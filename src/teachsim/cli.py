@@ -53,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--in", dest="inp", required=True)
     e.add_argument("--format", required=True, choices=FORMATS)
     e.add_argument("--out", required=True)
+    e.add_argument("--json", action="store_true", help="write one indented JSON array instead of JSONL")
 
     sub.add_parser("archetypes", help="list student archetypes")
 
@@ -63,12 +64,18 @@ def main(argv: list[str] | None = None) -> int:
                   f"resist={a.resistance} misconceptions={a.n_misconceptions}\n  {a.style}")
         return 0
     if args.cmd == "export":
-        n = 0
+        items = export(read_episodes(args.inp), args.format)
         with open(args.out, "w", encoding="utf-8") as f:
-            for ex in export(read_episodes(args.inp), args.format):
-                f.write(json.dumps(ex, ensure_ascii=False) + "\n")
-                n += 1
-        print(f"wrote {n} examples to {args.out}")
+            if args.json:
+                items = list(items)
+                json.dump(items, f, ensure_ascii=False, indent=2)
+                n = len(items)
+            else:
+                n = 0
+                for ex in items:
+                    f.write(json.dumps(ex, ensure_ascii=False) + "\n")
+                    n += 1
+        print(f"wrote {n} {'episodes' if args.format == 'episodes' else 'examples'} to {args.out}")
         return 0
 
     if args.cmd == "run":

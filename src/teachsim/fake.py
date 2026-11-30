@@ -11,13 +11,22 @@ _MOVES = ["explain", "ask_question", "give_feedback", "correct_misconception", "
 
 
 def fake_teacher(objective_ids: list[str], misconception_ids: list[str], student_names: list[str]) -> ScriptedLLM:
-    """Cycles through moves and objectives, addresses students in turn, ends on its 6th turn."""
+    """Cycles through moves and objectives and ends on its 6th turn. It calls on the first raised
+    hand it sees, opens the floor ("anyone") every third turn, and otherwise addresses students
+    in turn."""
     state = {"n": 0}
 
     def reply(messages: list[dict]) -> str:
         n = state["n"]
         state["n"] += 1
         move = _MOVES[n % len(_MOVES)]
+        hands = re.search(r"^Hands raised: (.+)$", messages[-1]["content"], flags=re.MULTILINE)
+        if hands:
+            speaker = hands.group(1).split(", ")[0]
+        elif n % 3 == 2:
+            speaker = "anyone"
+        else:
+            speaker = student_names[n % len(student_names)]
         return json.dumps(
             {
                 "say": f"[fake teacher turn {n}: {move}]",
@@ -26,7 +35,7 @@ def fake_teacher(objective_ids: list[str], misconception_ids: list[str], student
                 "misconception_target": misconception_ids[n % len(misconception_ids)]
                 if move == "correct_misconception" and misconception_ids
                 else None,
-                "next_speaker": student_names[n % len(student_names)],
+                "next_speaker": speaker,
                 "end_lesson": n >= 5,
             }
         )

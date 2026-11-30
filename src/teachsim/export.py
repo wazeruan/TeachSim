@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Iterable, Iterator
 
-FORMATS = ("teacher_sft", "student_sft")
+FORMATS = ("episodes", "teacher_sft", "student_sft")
 
 
 def read_episodes(path: str) -> Iterator[dict]:
@@ -17,6 +17,12 @@ def read_episodes(path: str) -> Iterator[dict]:
 
 def _transcript(turns: list[dict]) -> str:
     return "\n".join(f"{t['name']}: {t['text']}" for t in turns) or "(the lesson has not started yet)"
+
+
+def _hands(turn: dict) -> str:
+    """Raised hands are something a real teacher sees, so they belong in the input."""
+    names = turn["labels"].get("hands_raised") or []
+    return f"\nHands raised: {', '.join(names)}" if names else ""
 
 
 def teacher_examples(ep: dict) -> Iterator[dict]:
@@ -34,7 +40,7 @@ def teacher_examples(ep: dict) -> Iterator[dict]:
         yield {
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": _transcript(ep["turns"][:i])},
+                {"role": "user", "content": _transcript(ep["turns"][:i]) + _hands(t)},
                 {"role": "assistant", "content": t["text"]},
             ],
             "meta": {
@@ -75,6 +81,9 @@ def student_examples(ep: dict) -> Iterator[dict]:
 def export(episodes: Iterable[dict], fmt: str) -> Iterator[dict]:
     if fmt not in FORMATS:
         raise ValueError(f"unknown format {fmt!r}; choose from {FORMATS}")
+    if fmt == "episodes":
+        yield from episodes
+        return
     fn = teacher_examples if fmt == "teacher_sft" else student_examples
     for ep in episodes:
         yield from fn(ep)

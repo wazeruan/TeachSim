@@ -13,15 +13,19 @@ from .llm import LLM, LLMError
 from .profiles import StudentProfile
 from .quiz import llm_quiz, sample_quiz
 from .state import (
+    QUESTION_MOVES,
     LearnerState,
     TeacherMove,
     apply_student_turn,
     apply_teacher_move,
+    maybe_raise_hand,
+    plan_question,
     plan_student_turn,
 )
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_TEACHER_STREAK = 2  # the teacher may hold the floor this many turns in a row
+HAND_TTL = 2  # a raised hand stays visible to the teacher for this many teacher turns
 
 
 @dataclass
@@ -55,12 +59,21 @@ def run_episode(
     teacher_streak = 0
     last_student: str | None = None
     ended_by = "max_turns"
+    hands: dict[str, dict] = {}  # student id -> {"objective", "raised_at"} (teacher-turn count)
+    teacher_turns_done = 0
 
     error: str | None = None
     try:
         while len(turns) < max_turns:
+            # ---- hands the teacher can see now (older ones are lowered)
+            lowered = [sid for sid, h in hands.items() if teacher_turns_done - h["raised_at"] >= HAND_TTL]
+            for sid in lowered:
+                del hands[sid]
+            visible = sorted(hands, key=lambda sid: (hands[sid]["raised_at"], sid))
+
             # ---- teacher turn
-            call = teacher_turn(teacher_llm, lesson, teacher_cfg, students, turns, max_turns - len(turns))
+            call = teacher_turn(teacher_llm, lesson, teacher_cfg, students, turns, max_turns - len(turns),
+                                hands=[by_id[sid].name for sid in visible])
             calls += call.attempts
             if call.obj is None:
                 parse_failures += 1
@@ -72,6 +85,20 @@ def run_episode(
                 break
             move = TeacherMove(t["move"], t["targets"], t["misconception_target"], t["addressed"])
             events = {sid: apply_teacher_move(states[sid], by_id[sid], move, lesson, rng) for sid in states}
+            teacher_turns_done += 1
+            for sid in lowered:
+                events[sid].append({"type": "lowered_hand"})
+            for sid in list(hands):
+                if not states[sid].attended_last:  # drifted off: forgets the question
+                    del hands[sid]
+                    events[sid].append({"type": "lowered_hand"})
+            for sid in states:
+                if sid in hands:
+                    continue
+                objective = maybe_raise_hand(states[sid], by_id[sid], move, lesson, rng)
+                if objective:
+                    hands[sid] = {"objective": objective, "raised_at": teacher_turns_done}
+                    events[sid].append({"type": "raised_hand", "objective": objective})
             turns.append(
                 {
                     "idx": len(turns),
@@ -80,7 +107,11 @@ def run_episode(
                     "name": teacher_cfg.name,
                     "text": t["say"],
                     "labels": {k: t[k] for k in ("move", "targets", "misconception_target", "addressed", "end_lesson")}
-                    | {"next_speaker_raw": t["next_speaker_raw"]},
+                    | {
+                        "next_speaker_raw": t["next_speaker_raw"],
+                        "hands_raised": [by_id[sid].name for sid in visible],
+                        "called_on_hand": t["addressed"] in visible,
+                    },
                     "events": events,
                     "state_after": {sid: st.snapshot() for sid, st in states.items()},
                     "llm": _llm_meta(call),
@@ -93,16 +124,35 @@ def run_episode(
             if len(turns) >= max_turns:
                 break
 
-            # ---- who answers
+            # ---- who speaks next, and whether it is a raised-hand question
             responder = t["addressed"]
-            if responder is None:
+            plan = None
+            from_hand = False
+            if responder is not None:
+                if responder in visible:  # the teacher called on a hand it could see
+                    plan = plan_question(states[responder], by_id[responder], hands[responder]["objective"],
+                                         lesson, rng, raised_hand=True)
+                hands.pop(responder, None)
+            else:
                 if t["wants_floor"] and teacher_streak < MAX_TEACHER_STREAK:
                     continue
-                responder = _pick_responder(students, last_student, rng)
+                if hands:
+                    # Open floor: the earliest raised hand gets it. After a question they answer it;
+                    # otherwise they ask theirs.
+                    responder = min(hands, key=lambda sid: (hands[sid]["raised_at"], sid))
+                    h = hands.pop(responder)
+                    from_hand = True
+                    if move.move not in QUESTION_MOVES:
+                        plan = plan_question(states[responder], by_id[responder], h["objective"], lesson, rng,
+                                             raised_hand=True)
+                else:
+                    responder = _pick_responder(students, last_student, rng)
 
             # ---- student turn
             profile, state = by_id[responder], states[responder]
-            plan = plan_student_turn(state, profile, move, lesson, rng)
+            if plan is None:
+                plan = plan_student_turn(state, profile, move, lesson, rng)
+                plan.raised_hand = from_hand
             scall = student_turn(
                 student_llm, profile, state, plan, lesson, turns, teacher_cfg.name,
                 temperature=student_cfg.temperature, max_tokens=student_cfg.max_tokens,
@@ -199,6 +249,12 @@ def _summary(students, initial, final, pre, post, llmq, turns, calls, parse_fail
             "misconceptions_before": initial[s.id]["misconceptions"],
             "misconceptions_after": final[s.id]["misconceptions"],
             "turns_spoken": sum(t["speaker"] == s.id for t in turns),
+            "hands_raised": sum(
+                e["type"] == "raised_hand" for t in turns for e in t["events"].get(s.id, [])
+            ),
+            "questions_asked": sum(
+                t["speaker"] == s.id and t["labels"].get("intent") == "question" for t in turns
+            ),
         }
         if llmq and "score" in llmq.get(s.id, {}):
             per[s.id]["llm_quiz_score"] = llmq[s.id]["score"]

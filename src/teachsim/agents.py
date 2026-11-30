@@ -49,7 +49,12 @@ def render_transcript(turns: list[dict], window: int = 20) -> str:
 
 
 def teacher_messages(
-    lesson: Lesson, cfg: TeacherConfig, students: list[StudentProfile], turns: list[dict], turns_left: int
+    lesson: Lesson,
+    cfg: TeacherConfig,
+    students: list[StudentProfile],
+    turns: list[dict],
+    turns_left: int,
+    hands: list[str] | None = None,
 ) -> list[dict]:
     if cfg.strategy not in STRATEGIES:
         raise ValueError(f"unknown strategy {cfg.strategy!r}; choose from {sorted(STRATEGIES)}")
@@ -73,7 +78,8 @@ Teaching approach: {STRATEGIES[cfg.strategy]}
 
 Each reply is ONE turn of the lesson. Speak naturally, 1-4 sentences, no stage directions.
 Usually end by addressing one student by name so they respond, and involve every student over
-the lesson, not just one.
+the lesson, not just one. Students may raise a hand to ask something; you will see "Hands raised".
+Call on a student by name to hear their question, when it suits the lesson.
 
 Reply with ONLY a JSON object:
 {{"say": "<your spoken words>",
@@ -84,17 +90,28 @@ Reply with ONLY a JSON object:
   "end_lesson": true only when the objectives are covered or time is up}}"""
     user = (
         f"Transcript so far:\n{render_transcript(turns)}\n\n"
+        f"{hands_line(hands)}"
         f"Turns left in the lesson: {turns_left}. Give your next turn as JSON."
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def hands_line(hands: list[str] | None) -> str:
+    return f"Hands raised: {', '.join(hands)}\n" if hands else ""
+
+
 def teacher_turn(
-    llm: LLM, lesson: Lesson, cfg: TeacherConfig, students: list[StudentProfile], turns: list[dict], turns_left: int
+    llm: LLM,
+    lesson: Lesson,
+    cfg: TeacherConfig,
+    students: list[StudentProfile],
+    turns: list[dict],
+    turns_left: int,
+    hands: list[str] | None = None,
 ) -> JSONCall:
     return chat_json(
         llm,
-        teacher_messages(lesson, cfg, students, turns, turns_left),
+        teacher_messages(lesson, cfg, students, turns, turns_left, hands),
         ("say",),
         temperature=cfg.temperature,
         max_tokens=cfg.max_tokens,
@@ -131,14 +148,15 @@ def normalize_teacher(obj: dict, lesson: Lesson, students: list[StudentProfile])
 def plan_instruction(plan: StudentPlan, lesson: Lesson) -> str:
     topic = lesson.objective(plan.objective).description if plan.objective else "what the teacher just said"
     belief = lesson.misconception(plan.misconception).belief if plan.misconception else None
+    lead = "You raised your hand and the teacher called on you. " if plan.raised_hand else ""
     if plan.intent == "answer":
         if plan.correct:
-            return f"Answer the teacher's question (about: {topic}) CORRECTLY, in your own words."
+            return f"{lead}Answer the teacher's question (about: {topic}) CORRECTLY, in your own words."
         if belief:
-            return (f"Answer the teacher's question, but reason from your belief \"{belief}\", so your answer "
-                    "is wrong in exactly that way. You do not realize it is wrong.")
-        return ("Answer the teacher's question, but make a plausible mistake (a gap in understanding or a "
-                "slip). You do not realize it is wrong.")
+            return (f"{lead}Answer the teacher's question, but reason from your belief \"{belief}\", so your "
+                    "answer is wrong in exactly that way. You do not realize it is wrong.")
+        return (f"{lead}Answer the teacher's question, but make a plausible mistake (a gap in understanding or "
+                "a slip). You do not realize it is wrong.")
     still = f" You still believe \"{belief}\", and what you say reflects it." if belief else ""
     if plan.intent == "confusion":
         if not plan.attended:
@@ -147,7 +165,13 @@ def plan_instruction(plan: StudentPlan, lesson: Lesson) -> str:
     if plan.intent == "challenge":
         return f"Push back on the teacher, arguing from your belief \"{belief}\"."
     if plan.intent == "question":
-        return f"Ask a genuine question that goes a bit deeper into: {topic}.{still}"
+        if plan.question_type == "leading" and belief:
+            return (f"{lead}Ask a question that assumes your belief \"{belief}\" is right, "
+                    "e.g. \"so you just ..., right?\".")
+        if plan.question_type == "clarification":
+            return f"{lead}Ask about the part of this you do not get: {topic}.{still}"
+        return (f"{lead}Ask a curious 'why' or 'what if' question that goes beyond what was just covered "
+                f"(the topic: {topic}).{still}")
     if plan.intent == "off_topic":
         return "Say something brief and off-topic; your mind has wandered."
     return ("React briefly: agree, or put what you understood in your own words. Stay consistent with what "

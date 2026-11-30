@@ -65,12 +65,46 @@ $a$ is 1 when the teacher addresses this student, otherwise 0.5.
 
 $$p_{\mathrm{correct}} = 0.1 + 0.85\,m$$
 
+- A wrong answer from a student who holds a misconception about that objective is always labelled
+  with it. The student model is told what the student believes, and voices it.
+
 - A question that spans several objectives is graded on the student's weakest one, or on the
   objective tied to the misconception the teacher is probing.
 
 **Reacting to an explanation.** If the student holds a misconception about the objective under
 discussion, the plan carries it, so the student's reaction reflects that belief and the label says
 so.
+
+**Raising a hand.** After each teacher turn that targets at least one objective, every student who
+attended, was not addressed and has no hand up already may raise a hand to ask about the objective
+the turn focused on. The chance is:
+
+$$p_{\mathrm{hand}} = \min\left(0.9,\; h\cdot(0.5 + c)\right)$$
+
+- $h$ is the archetype's hand-raise rate (table below).
+- $c$ is $1-m$ for most types, who ask when confused. For curious_advanced it is $m$: they ask
+  more the more they understand.
+
+A raised hand stays visible to the teacher (as "Hands raised: …" in its prompt) for 2 teacher turns,
+then drops. It also drops if the student misses a teacher turn (they forget the question). Who
+speaks next:
+- If the teacher addresses a student whose hand it could see, that counts as calling on them: they
+  ask their question.
+- If the teacher addresses a student by name who has no visible hand, that student answers as
+  usual. (An addressed student never raises a hand on that turn.)
+- If the teacher opens the floor ("anyone"), the earliest raised hand gets it. After a teacher
+  question they answer it; otherwise they ask their own question.
+
+Apart from hands, curious_advanced students sometimes ask a question unprompted: with probability
+0.6 when picked to react to a turn that was not a question, if that turn targets an objective and
+the student is not already confused by it.
+
+**Student questions** come in three types:
+- **Leading:** assumes a held wrong belief ("so you just add them, right?"). Always used when the
+  student holds a misconception about the objective and has resistance of at least 0.6; otherwise
+  half the time when they hold one.
+- **Clarification:** asks about the part they don't get. Used otherwise, when mastery is below 0.5.
+- **Extension:** a "why" or "what if" that goes further. Used in the remaining cases.
 
 **Smaller rules.**
 - A correct answer adds a small practice gain of $0.05\,(1-m)$.
@@ -88,13 +122,13 @@ so.
 
 Run `uv run teachsim archetypes` for the full list.
 
-| archetype | prior mastery | engagement | learning rate | resistance | misconceptions |
-|---|---|---|---|---|---|
-| struggling | 0.15 | 0.8 | 0.2 | 0.5 | 2 |
-| overconfident | 0.4 | 0.7 | 0.25 | 0.8 | 2 |
-| passive | 0.3 | 0.55 | 0.2 | 0.5 | 1 |
-| curious_advanced | 0.65 | 0.95 | 0.4 | 0.2 | 0 |
-| distracted | 0.3 | 0.4 | 0.25 | 0.4 | 1 |
+| archetype | prior mastery | engagement | learning rate | resistance | misconceptions | hand-raise rate |
+|---|---|---|---|---|---|---|
+| struggling | 0.15 | 0.8 | 0.2 | 0.5 | 2 | 0.3 |
+| overconfident | 0.4 | 0.7 | 0.25 | 0.8 | 2 | 0.25 |
+| passive | 0.3 | 0.55 | 0.2 | 0.5 | 1 | 0.03 |
+| curious_advanced | 0.65 | 0.95 | 0.4 | 0.2 | 0 | 0.35 |
+| distracted | 0.3 | 0.4 | 0.25 | 0.4 | 1 | 0.1 |
 
 Each student's misconceptions are sampled from the lesson's catalog. Prior mastery gets Gaussian
 noise. Teacher strategies are `socratic`, `direct` and `worked_example`.
@@ -125,6 +159,9 @@ uv run teachsim sweep --lesson lessons/pythagorean.yaml \
   --mixes "struggling,overconfident;passive,curious_advanced;distracted,struggling,passive" \
   --episodes-per 3 --out runs/sweep.jsonl
 
+# all episodes as one JSON array
+uv run teachsim export --in runs/sweep.jsonl --format episodes --json --out runs/sweep.json
+
 # training data
 uv run teachsim export --in runs/sweep.jsonl --format teacher_sft --out runs/teacher_sft.jsonl
 uv run teachsim export --in runs/sweep.jsonl --format student_sft --out runs/student_sft.jsonl
@@ -148,7 +185,7 @@ See `lessons/pythagorean.yaml`. A lesson has these parts:
 - **A multiple-choice quiz.** Each item names its objective, and its `distractors` map each
   misconception to the wrong choice that a student holding it would pick.
 
-## Episode record (`schema_version: 1`)
+## Episode record (`schema_version: 2`)
 
 Each line of the output file is one episode, with these fields:
 
@@ -160,25 +197,29 @@ Each line of the output file is one episode, with these fields:
 - **Quizzes:** `pre_quiz` and `post_quiz`, plus `llm_quiz` when requested.
 - **Turns:** a list of turns (see below).
 - **Status:** `complete` and `error`.
-- **Summary:** `summary`, with per-student scores, mastery and misconceptions before and after, the
+- **Summary:** `summary`, with per-student scores, mastery and misconceptions before and after,
+  hands raised and questions asked, the
   number of LLM calls, and what ended the episode.
 
 Each turn has these fields:
 
 - **`speaker`, `role`, `name` and `text`.**
-- **`labels`:** for the teacher, its move, targets, the misconception it targeted and who it
-  addressed. For a student, the plan: intent, objective, whether the answer is correct, the
-  misconception expressed, and whether the student attended.
+- **`labels`:** for the teacher, its move, targets, the misconception it targeted, who it
+  addressed, the hands it could see (`hands_raised`) and whether it called on one
+  (`called_on_hand`). For a student, the plan: intent, objective, whether the answer is correct,
+  the misconception expressed, whether the student attended, the question type, and whether the
+  turn came from a raised hand.
 - **`events`:** what happened to each student's state, such as learned, missed_turn,
-  misconception_resolved or practice.
+  misconception_resolved, practice, raised_hand or lowered_hand.
 - **`state_after`:** every student's state after this turn.
 - **`llm`:** the model that answered, the number of attempts, whether the reply parsed, latency and
   usage.
 
-**The two export formats:**
-- **`teacher_sft`:** the input is the lesson plus the transcript so far. Hidden student state is left
-  out of the input, so a model trained on it learns from what a real teacher can observe. The state
-  stays in the metadata for filtering or reward modelling.
+**Export formats** (JSONL by default; `--json` writes one indented JSON array):
+- **`episodes`:** the episode records unchanged.
+- **`teacher_sft`:** the input is the lesson, the transcript so far and any raised hands. Hidden
+  student state is left out of the input, so a model trained on it learns from what a real teacher
+  can observe. The state stays in the metadata for filtering or reward modelling.
 - **`student_sft`:** the input is the student's archetype, hidden state and turn plan, for training
   better student simulators.
 

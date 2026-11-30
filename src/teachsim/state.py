@@ -11,7 +11,7 @@ import random
 from dataclasses import dataclass, field
 
 from .lesson import Lesson
-from .profiles import StudentProfile
+from .profiles import ARCHETYPES, StudentProfile
 
 QUESTION_MOVES = {"ask_question", "check_understanding"}
 # How much each teacher move teaches the objectives it targets (questions mostly elicit).
@@ -67,6 +67,8 @@ class StudentPlan:
     correct: bool | None = None  # only for answers
     misconception: str | None = None  # a held belief the turn must express
     attended: bool = True
+    question_type: str | None = None  # clarification | leading | extension (intent == "question")
+    raised_hand: bool = False  # the student had raised a hand and was called on
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
@@ -123,12 +125,7 @@ def plan_student_turn(
     targets = [t for t in move.targets if t in state.mastery]
     target = _focus(targets, move, state, lesson)
     if move.move in QUESTION_MOVES and target:
-        held = blocking(state, lesson, target)
-        if held and rng.random() < 0.8:
-            return StudentPlan("answer", target, correct=False, misconception=held[0])
-        p_correct = 0.1 + 0.85 * state.mastery[target]
-        correct = rng.random() < p_correct
-        return StudentPlan("answer", target, correct=correct)
+        return plan_answer(state, target, lesson, rng)
 
     # Not a question: react to the explanation. A held belief about the objective colours
     # whatever the student says, so the plan carries it and the label stays truthful.
@@ -142,8 +139,57 @@ def plan_student_turn(
         if m < 0.35 and rng.random() < 0.7:
             return StudentPlan("confusion", target, misconception=mis)
         if profile.archetype == "curious_advanced" and rng.random() < 0.6:
-            return StudentPlan("question", target, misconception=mis)
+            return plan_question(state, profile, target, lesson, rng)
     return StudentPlan("acknowledge", target, misconception=mis)
+
+
+def plan_answer(state: LearnerState, objective: str, lesson: Lesson, rng: random.Random) -> StudentPlan:
+    """Answer a question on ``objective``. A held belief about it is expressed with p=0.8; any
+    other wrong answer from a student holding that belief is still attributed to it, because the
+    student model voices beliefs it was told it holds."""
+    held = blocking(state, lesson, objective)
+    if held and rng.random() < 0.8:
+        return StudentPlan("answer", objective, correct=False, misconception=held[0])
+    correct = rng.random() < 0.1 + 0.85 * state.mastery[objective]
+    return StudentPlan("answer", objective, correct=correct, misconception=None if correct or not held else held[0])
+
+
+def maybe_raise_hand(
+    state: LearnerState, profile: StudentProfile, move: TeacherMove, lesson: Lesson, rng: random.Random
+) -> str | None:
+    """After a teacher turn, an attending student who was not addressed may raise a hand.
+    Returns the objective the question will be about, or None.
+
+    Most types ask more the less they understand: p = base * (0.5 + (1 - m)).
+    Curiosity-driven types ask more the more they understand: p = base * (0.5 + m).
+    """
+    if move.addressed == profile.id or not state.attended_last:
+        return None
+    targets = [t for t in move.targets if t in state.mastery]
+    if not targets:
+        return None
+    a = ARCHETYPES[profile.archetype]
+    target = _focus(targets, move, state, lesson)
+    m = state.mastery[target]
+    p = a.hand_raise * (0.5 + (m if a.curiosity_driven else 1.0 - m))
+    return target if rng.random() < min(0.9, p) else None
+
+
+def plan_question(
+    state: LearnerState, profile: StudentProfile, objective: str, lesson: Lesson, rng: random.Random,
+    *, raised_hand: bool = False,
+) -> StudentPlan:
+    """A student-initiated question, typed by what the student knows and believes:
+    leading (assumes a held wrong belief), clarification (shaky understanding), or extension."""
+    held = blocking(state, lesson, objective)
+    mis = held[0] if held else None
+    if mis and (profile.resistance >= 0.6 or rng.random() < 0.5):
+        qtype = "leading"
+    elif state.mastery[objective] < 0.5:
+        qtype = "clarification"
+    else:
+        qtype = "extension"
+    return StudentPlan("question", objective, misconception=mis, question_type=qtype, raised_hand=raised_hand)
 
 
 def _focus(targets: list[str], move: TeacherMove, state: LearnerState, lesson: Lesson) -> str | None:

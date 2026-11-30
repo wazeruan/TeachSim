@@ -18,6 +18,8 @@ class Archetype:
     resistance: float  # probability a held misconception survives a direct correction
     n_misconceptions: int
     talkativeness: float  # weight when the teacher addresses "anyone"
+    hand_raise: float  # base chance of raising a hand after a teacher turn not addressed to them
+    curiosity_driven: bool = False  # asks more when it understands more (else: when confused)
 
 
 ARCHETYPES: dict[str, Archetype] = {
@@ -27,28 +29,28 @@ ARCHETYPES: dict[str, Archetype] = {
             "struggling",
             "Hesitant and unsure. Short sentences, often says what confuses them, asks for things to be "
             "repeated, sometimes makes arithmetic slips.",
-            prior=0.15, engagement=0.8, learning_rate=0.2, resistance=0.5, n_misconceptions=2, talkativeness=0.8,
+            prior=0.15, engagement=0.8, learning_rate=0.2, resistance=0.5, n_misconceptions=2, talkativeness=0.8, hand_raise=0.3,
         ),
         Archetype(
             "overconfident",
             "Confident and quick to answer, even when wrong. Defends their own ideas and pushes back "
             "before accepting a correction.",
-            prior=0.4, engagement=0.7, learning_rate=0.25, resistance=0.8, n_misconceptions=2, talkativeness=1.3,
+            prior=0.4, engagement=0.7, learning_rate=0.25, resistance=0.8, n_misconceptions=2, talkativeness=1.3, hand_raise=0.25,
         ),
         Archetype(
             "passive",
             "Quiet. Gives minimal answers ('ok', 'I think so', 'maybe 5?') and rarely asks questions.",
-            prior=0.3, engagement=0.55, learning_rate=0.2, resistance=0.5, n_misconceptions=1, talkativeness=0.5,
+            prior=0.3, engagement=0.55, learning_rate=0.2, resistance=0.5, n_misconceptions=1, talkativeness=0.5, hand_raise=0.03,
         ),
         Archetype(
             "curious_advanced",
             "Engaged and quick. Asks 'why' and 'what if' questions, connects ideas to other topics.",
-            prior=0.65, engagement=0.95, learning_rate=0.4, resistance=0.2, n_misconceptions=0, talkativeness=1.2,
+            prior=0.65, engagement=0.95, learning_rate=0.4, resistance=0.2, n_misconceptions=0, talkativeness=1.2, hand_raise=0.35, curiosity_driven=True,
         ),
         Archetype(
             "distracted",
             "Easily distracted. Sometimes drifts off-topic or admits they missed what was said.",
-            prior=0.3, engagement=0.4, learning_rate=0.25, resistance=0.4, n_misconceptions=1, talkativeness=0.9,
+            prior=0.3, engagement=0.4, learning_rate=0.25, resistance=0.4, n_misconceptions=1, talkativeness=0.9, hand_raise=0.1,
         ),
     ]
 }

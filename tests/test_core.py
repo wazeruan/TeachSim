@@ -423,3 +423,165 @@ def test_cli_rejects_bad_lesson_and_empty_mix(tmp_path, capsys):
     with pytest.raises(SystemExit) as e:
         main(["sweep", "--offline", "--lesson", str(LESSON_PATH), "--mixes", " ; ", "--out", str(tmp_path / "o.jsonl")])
     assert e.value.code == 2
+
+
+# ---------- hand-raising, student questions, answer labels
+
+
+def _typed(lesson, archetype, **over):
+    s = make_student(archetype, lesson, random.Random(0), sid="s1", name="A", misconceptions=[])
+    for k, v in over.items():
+        setattr(s, k, v)
+    return s
+
+
+def _hand_rate(lesson, archetype, mastery, n=2000):
+    from teachsim.state import maybe_raise_hand
+
+    s = _typed(lesson, archetype)
+    move = TeacherMove("explain", ["o1"], None, "other")
+    hits = 0
+    for i in range(n):
+        st = LearnerState({"o1": mastery, "o2": 0, "o3": 0, "o4": 0}, set())
+        hits += maybe_raise_hand(st, s, move, lesson, random.Random(i)) is not None
+    return hits / n
+
+
+def test_hand_raise_rates_follow_archetype(lesson):
+    # struggling: 0.3 * (0.5 + 1 - 0) = 0.45 when lost; passive: 0.03 * 1.5 = 0.045
+    assert abs(_hand_rate(lesson, "struggling", 0.0) - 0.45) < 0.04
+    assert _hand_rate(lesson, "passive", 0.0) < 0.07
+    # confusion-driven asks less as mastery rises; curiosity-driven asks more
+    assert _hand_rate(lesson, "struggling", 1.0) < _hand_rate(lesson, "struggling", 0.0)
+    assert _hand_rate(lesson, "curious_advanced", 1.0) > _hand_rate(lesson, "curious_advanced", 0.0)
+
+
+def test_no_hand_when_addressed_or_inattentive(lesson):
+    from teachsim.state import maybe_raise_hand
+
+    s = _typed(lesson, "struggling", hand_raise=10.0)
+    st = LearnerState({"o1": 0, "o2": 0, "o3": 0, "o4": 0}, set())
+    assert maybe_raise_hand(st, s, TeacherMove("explain", ["o1"], None, "s1"), lesson, random.Random(0)) is None
+    st.attended_last = False
+    assert maybe_raise_hand(st, s, TeacherMove("explain", ["o1"], None, None), lesson, random.Random(0)) is None
+    st.attended_last = True
+    assert maybe_raise_hand(st, s, TeacherMove("explain", [], None, None), lesson, random.Random(0)) is None
+
+
+def test_question_types(lesson):
+    from teachsim.state import plan_question
+
+    over = _typed(lesson, "overconfident")
+    st = LearnerState({"o1": 0.9, "o2": 0.2, "o3": 0, "o4": 0}, {"m2"})
+    for i in range(20):
+        p = plan_question(st, over, "o2", lesson, random.Random(i), raised_hand=True)
+        assert (p.intent, p.question_type, p.misconception, p.raised_hand) == ("question", "leading", "m2", True)
+    shy = _typed(lesson, "passive")
+    assert plan_question(st, shy, "o3", lesson, random.Random(0)).question_type == "clarification"
+    assert plan_question(st, shy, "o1", lesson, random.Random(0)).question_type == "extension"
+
+
+def test_wrong_answer_by_believer_always_labels_belief(lesson):
+    from teachsim.state import plan_answer
+
+    st = LearnerState({"o1": 0.0, "o2": 0.0, "o3": 0, "o4": 0}, {"m2"})
+    plans = [plan_answer(st, "o2", lesson, random.Random(i)) for i in range(500)]
+    assert all(p.misconception == "m2" for p in plans if p.correct is False)
+    assert any(p.correct for p in plans)  # 20% branch can still be right sometimes
+
+
+def test_teacher_prompt_shows_hands(lesson):
+    from teachsim.agents import teacher_messages
+
+    students = make_class(["passive", "struggling"], lesson, random.Random(0))
+    with_hands = teacher_messages(lesson, TeacherConfig(), students, [], 5, [students[0].name])
+    assert f"Hands raised: {students[0].name}" in with_hands[1]["content"]
+    assert "Hands raised" not in teacher_messages(lesson, TeacherConfig(), students, [], 5, [])[1]["content"]
+
+
+def test_episode_hand_invariants(lesson):
+    from teachsim.episode import HAND_TTL
+
+    for seed in range(12):
+        ep = _episode(lesson, seed=seed, max_turns=16)
+        names = {s["id"]: s["name"] for s in ep["students"]}
+        up: dict[str, int] = {}  # name -> teacher-turn number when raised
+        k = 0
+        for i, t in enumerate(ep["turns"]):
+            if t["role"] == "teacher":
+                # what the teacher saw = hands up before this turn, within TTL
+                for n in [n for n, r in up.items() if k - r >= HAND_TTL]:
+                    del up[n]
+                assert sorted(t["labels"]["hands_raised"]) == sorted(up)
+                assert t["labels"]["called_on_hand"] == (t["labels"]["addressed"] is not None
+                                                        and names[t["labels"]["addressed"]] in up)
+                k += 1
+                for sid, evs in t["events"].items():
+                    if any(e["type"] == "raised_hand" for e in evs):
+                        assert names[sid] not in up
+                        up[names[sid]] = k
+            else:
+                if ep["turns"][i - 1]["labels"]["called_on_hand"]:
+                    assert t["labels"]["intent"] == "question" and t["labels"]["raised_hand"]
+                if t["labels"]["raised_hand"]:
+                    assert t["name"] in up
+                up.pop(t["name"], None)
+
+
+def test_open_floor_goes_to_raised_hand(lesson):
+    students = make_class(["struggling", "passive"], lesson, random.Random(0))
+
+    def teacher(messages):
+        hands = "Hands raised" in messages[-1]["content"]
+        return json.dumps({"say": "x", "move": "explain", "targets": ["o3"], "misconception_target": None,
+                           "next_speaker": "anyone" if hands else students[1].name, "end_lesson": False})
+
+    import teachsim.profiles as P  # force hands up via the archetype table
+
+    orig = P.ARCHETYPES["struggling"]
+    P.ARCHETYPES["struggling"] = P.Archetype(**{**orig.__dict__, "hand_raise": 10.0})
+    try:
+        ep = run_episode(lesson, students, ScriptedLLM(teacher), fake_student(), teacher_cfg=TeacherConfig(),
+                         seed=1, max_turns=4)
+    finally:
+        P.ARCHETYPES["struggling"] = orig
+    q = ep["turns"][3]
+    assert ep["turns"][2]["labels"]["hands_raised"] == [students[0].name]
+    assert q["speaker"] == students[0].id and q["labels"]["intent"] == "question" and q["labels"]["raised_hand"]
+
+
+def test_export_includes_hands(lesson):
+    ep = _episode(lesson, seed=3)
+    exs = list(export([ep], "teacher_sft"))
+    shown = [t for t in ep["turns"] if t["role"] == "teacher" and t["labels"]["hands_raised"]]
+    assert shown, "fixture should raise at least one hand"
+    assert sum("Hands raised:" in e["messages"][1]["content"] for e in exs) == len(shown)
+
+
+def test_export_episodes_json(lesson, tmp_path):
+    from teachsim.cli import main
+
+    out = tmp_path / "eps.jsonl"
+    main(["run", "--offline", "--lesson", str(LESSON_PATH), "--episodes", "2", "--out", str(out)])
+    js = tmp_path / "eps.json"
+    assert main(["export", "--in", str(out), "--format", "episodes", "--json", "--out", str(js)]) == 0
+    data = json.loads(js.read_text())
+    assert isinstance(data, list) and len(data) == 2 and data[0]["schema_version"] == 2
+
+
+def test_missing_a_turn_lowers_hand(lesson):
+    seen = 0
+    for seed in range(40):
+        ep = _episode(lesson, seed=seed, max_turns=16)
+        for i, t in enumerate(ep["turns"]):
+            if t["role"] == "student" and t["labels"]["raised_hand"]:
+                assert t["labels"]["attended"], "a raised-hand turn must come from an attending student"
+            for sid, evs in t["events"].items():
+                types = [e["type"] for e in evs]
+                if "missed_turn" in types:
+                    seen += 1
+                    nxt = [u for u in ep["turns"][i + 1:] if u["role"] == "teacher"]
+                    if nxt:
+                        names = {s["id"]: s["name"] for s in ep["students"]}
+                        assert names[sid] not in nxt[0]["labels"]["hands_raised"]
+    assert seen
