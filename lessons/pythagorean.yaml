@@ -1,0 +1,74 @@
+id: pythagorean
+topic: The Pythagorean theorem
+audience: Grade 8 students who know squares and square roots
+notes: |
+  Use concrete triangles (3-4-5, 6-8-10, 5-12-13). Emphasise that the hypotenuse is
+  defined by the right angle, not by position on the page.
+
+objectives:
+  - id: o1
+    description: Identify the hypotenuse as the side opposite the right angle (the longest side)
+  - id: o2
+    description: Use a^2 + b^2 = c^2 to find the hypotenuse from the two legs
+  - id: o3
+    description: Find a missing leg using c^2 - a^2 = b^2
+  - id: o4
+    description: Know the theorem holds only for right triangles, and use it to test whether a triangle is right
+
+misconceptions:
+  - id: m1
+    objective: o1
+    belief: The hypotenuse is the side at the bottom of the triangle.
+    correction: The hypotenuse is always the side opposite the right angle, wherever the triangle is drawn.
+  - id: m2
+    objective: o2
+    belief: You just add the two short sides to get the long side.
+    correction: The squares of the sides add up, not the sides themselves (3+4 is 7, but the hypotenuse is 5).
+  - id: m3
+    objective: o3
+    belief: You always add the squares, whichever side is missing.
+    correction: When a leg is missing, subtract - the hypotenuse squared is the biggest square.
+  - id: m4
+    objective: o4
+    belief: The Pythagorean theorem works for every triangle.
+    correction: It only holds when there is a right angle; for other triangles a^2 + b^2 != c^2.
+  - id: m5
+    objective: o2
+    belief: Once you get c squared, that number is the answer.
+    correction: a^2 + b^2 gives c^2; take the square root to get c.
+
+quiz:
+  - id: q1
+    objective: o1
+    question: In right triangle ABC the right angle is at C. Which side is the hypotenuse?
+    choices: [AC, BC, AB, Whichever side is drawn at the bottom]
+    answer: 2
+    distractors: {m1: 3}
+  - id: q2
+    objective: o2
+    question: A right triangle has legs 6 and 8. How long is the hypotenuse?
+    choices: ["14", "10", "100", "48"]
+    answer: 1
+    distractors: {m2: 0, m5: 2}
+  - id: q3
+    objective: o3
+    question: A right triangle has hypotenuse 13 and one leg 5. How long is the other leg?
+    choices: ["12", "8", "about 13.9", "18"]
+    answer: 0
+    distractors: {m3: 2, m2: 1}
+  - id: q4
+    objective: o4
+    question: A triangle has sides 4, 5 and 6. Is it a right triangle?
+    choices:
+      - Yes, the theorem works for every triangle
+      - No, because 4^2 + 5^2 is not 6^2
+      - Yes, because 4 + 5 is more than 6
+      - You can't tell without measuring the angles
+    answer: 1
+    distractors: {m4: 0}
+  - id: q5
+    objective: o2
+    question: A right triangle has legs 5 and 12. How long is the hypotenuse?
+    choices: ["17", "13", "169", "60"]
+    answer: 1
+    distractors: {m2: 0, m5: 2}

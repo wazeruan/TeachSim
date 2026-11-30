@@ -1,0 +1,18 @@
+# Local OpenAI-compatible server (LM Studio / Bionic) on port 1235.
+backends:
+  local:
+    base_url: http://localhost:1235/v1
+    api_key: local          # any non-empty string
+    timeout_s: 300
+
+roles:
+  teacher:
+    backend: local
+    model: google/gemma-4-e4b
+    temperature: 0.7
+    max_tokens: 2000        # this model spends tokens on reasoning first
+  student:
+    backend: local
+    model: google/gemma-4-e4b
+    temperature: 0.9
+    max_tokens: 1500

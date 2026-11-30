@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Environments and secrets
+.venv/
+.env
+.env.*
+!.env.example
+*.key
+
+# Generated data and outputs
+data/
+runs/
+out/
+*.jsonl
+!tests/fixtures/*.jsonl
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

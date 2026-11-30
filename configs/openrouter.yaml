@@ -1,0 +1,25 @@
+# Default: free models on OpenRouter. Put OPENROUTER_API_KEY in .env (gitignored) or the environment.
+# Free models: ~20 requests/min; 50/day, or 1000/day once $10 of credits were ever bought.
+# One episode costs about max_turns calls (+1 per malformed reply, +1 per student with --llm-quiz).
+backends:
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    min_interval_s: 3.5     # shared by all roles on this backend; keeps under 20/min
+    max_retries: 3         # per model, before moving to the role's next fallback
+    timeout_s: 180
+
+roles:
+  teacher:
+    backend: openrouter
+    model: baidu/ernie-5.5-flash-preview:free
+    # Free models get throttled upstream (HTTP 429); these are tried in order when that happens.
+    fallbacks: [google/gemma-4-31b-it:free, nvidia/nemotron-3.5-super-vl:free]
+    temperature: 0.7
+    max_tokens: 1500
+  student:
+    backend: openrouter
+    model: baidu/ernie-5.5-flash-preview:free
+    fallbacks: [google/gemma-4-31b-it:free, nvidia/nemotron-3.5-super-vl:free]
+    temperature: 0.9
+    max_tokens: 800
